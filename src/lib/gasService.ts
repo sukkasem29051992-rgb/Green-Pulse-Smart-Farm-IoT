@@ -1,0 +1,217 @@
+import type { BackupLog, Device, DeviceLocation, RelayConfig } from '../types';
+
+export const GAS_CONFIG_KEY = 'greenpulse_gas_config_v1';
+
+export interface GasConfig {
+  url: string;
+  apiKey: string;
+  autoSync: boolean;
+  connectedSheetName?: string;
+}
+
+export function loadGasConfig(): GasConfig {
+  try {
+    const raw = localStorage.getItem(GAS_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GasConfig>;
+      return {
+        url: String(parsed.url ?? '').trim(),
+        apiKey: String(parsed.apiKey ?? ''),
+        autoSync: parsed.autoSync !== false,
+        connectedSheetName: parsed.connectedSheetName,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { url: '', apiKey: '', autoSync: true };
+}
+
+export function saveGasConfig(config: GasConfig): void {
+  try {
+    localStorage.setItem(GAS_CONFIG_KEY, JSON.stringify(config));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isValidGasUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'script.google.com' &&
+      parsed.pathname.startsWith('/macros/s/')
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function callGasProxy<T>(
+  gasUrl: string,
+  method: 'GET' | 'POST',
+  payload: Record<string, unknown>
+): Promise<T> {
+  const res = await fetch('/api/gas/proxy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      gasUrl: gasUrl.trim(),
+      method,
+      payload,
+    }),
+  });
+  const data = (await res.json()) as T & { ok?: boolean; error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Proxy HTTP ${res.status}`);
+  }
+  return data;
+}
+
+export async function gasHealth(config: GasConfig): Promise<{
+  ok: boolean;
+  sheetName?: string;
+  deviceCount?: number;
+  readingCount?: number;
+  requiresKey?: boolean;
+  error?: string;
+}> {
+  return callGasProxy(config.url, 'GET', { action: 'health' });
+}
+
+export async function gasFetchAll(config: GasConfig): Promise<{
+  ok: boolean;
+  sheetName?: string;
+  devices?: Device[];
+  logs?: BackupLog[];
+  error?: string;
+}> {
+  return callGasProxy(config.url, 'GET', {
+    action: 'devices',
+    apiKey: config.apiKey,
+  });
+}
+
+export async function gasGetDeviceState(
+  config: GasConfig,
+  token: string
+): Promise<{
+  ok: boolean;
+  deviceId?: string;
+  name?: string;
+  online?: boolean;
+  rssi?: number;
+  lastSeen?: number;
+  error?: string;
+}> {
+  return callGasProxy(config.url, 'GET', {
+    action: 'state',
+    token,
+  });
+}
+
+export async function gasPushTest(
+  config: GasConfig,
+  data: {
+    token: string;
+    temp: number;
+    hum: number;
+    lux: number;
+    rssi: number;
+    relay: string;
+  }
+): Promise<{ ok: boolean; ts?: number; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'push',
+    ...data,
+  });
+}
+
+export async function gasSaveDevice(config: GasConfig, device: Device): Promise<{ ok: boolean; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'saveDevice',
+    apiKey: config.apiKey,
+    device: { ...device, history: device.history.slice(-1) },
+  });
+}
+
+export async function gasDeleteDevice(config: GasConfig, deviceId: string): Promise<{ ok: boolean; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'deleteDevice',
+    apiKey: config.apiKey,
+    deviceId,
+  });
+}
+
+export async function gasSaveRelays(
+  config: GasConfig,
+  deviceId: string,
+  relays: RelayConfig[]
+): Promise<{ ok: boolean; cmdSyncCount?: number; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'saveRelays',
+    apiKey: config.apiKey,
+    deviceId,
+    relays,
+  });
+}
+
+export async function gasSaveLocation(
+  config: GasConfig,
+  deviceId: string,
+  location: DeviceLocation
+): Promise<{ ok: boolean; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'saveLocation',
+    apiKey: config.apiKey,
+    deviceId,
+    location,
+  });
+}
+
+export async function gasSetOnline(
+  config: GasConfig,
+  deviceId: string,
+  online: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'setOnline',
+    apiKey: config.apiKey,
+    deviceId,
+    online,
+  });
+}
+
+export async function gasClearReadings(
+  config: GasConfig,
+  deviceId: string
+): Promise<{ ok: boolean; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'clearReadings',
+    apiKey: config.apiKey,
+    deviceId,
+  });
+}
+
+export async function gasLogBackup(
+  config: GasConfig,
+  entry: Omit<BackupLog, 'id' | 'ts'>
+): Promise<{ ok: boolean; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'logBackup',
+    apiKey: config.apiKey,
+    entry,
+  });
+}
+
+export async function gasSeedDevices(
+  config: GasConfig,
+  devices: Device[]
+): Promise<{ ok: boolean; added?: number; error?: string }> {
+  return callGasProxy(config.url, 'POST', {
+    action: 'seed',
+    apiKey: config.apiKey,
+    devices: devices.map((d) => ({ ...d, history: d.history.slice(-1) })),
+  });
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Smart Farm",
+  "description": "ระบบติดตามและควบคุมโรงเรือนอัจฉริยะแบบครบวงจร พร้อมกราฟเซ็นเซอร์ รีเลย์อัตโนมัติ ตั้งเวลา แผนที่พิกัด และจัดการผู้ใช้งาน",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

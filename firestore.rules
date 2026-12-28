@@ -1,0 +1,374 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Security Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'sukkasem.29051992@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidToken(token) {
+      return token is string &&
+        token.size() >= 16 &&
+        token.size() <= 64 &&
+        token.matches('^[A-Z0-9-]+$');
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidAdmin(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        data.uid == uid &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'maxDevices', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'maxDevices', 'createdAt', 'updatedAt']) &&
+        data.uid == uid &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 360 &&
+        data.role in ['admin', 'user'] &&
+        data.maxDevices is int && data.maxDevices >= 1 && data.maxDevices <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLocation(loc) {
+      return loc is map &&
+        loc.keys().hasAll(['place', 'lat', 'lng', 'region', 'province']) &&
+        loc.keys().hasOnly(['place', 'lat', 'lng', 'region', 'province']) &&
+        loc.place is string && loc.place.size() <= 600 &&
+        loc.lat is number && loc.lat >= -90 && loc.lat <= 90 &&
+        loc.lng is number && loc.lng >= -180 && loc.lng <= 180 &&
+        loc.region is string && loc.region.size() >= 1 && loc.region.size() <= 180 &&
+        loc.province is string && loc.province.size() >= 1 && loc.province.size() <= 180;
+    }
+
+    function isValidLatest(latest) {
+      return latest is map &&
+        latest.keys().hasAll(['ts', 'temp', 'hum', 'lux', 'rssi', 'relay']) &&
+        latest.keys().hasOnly(['ts', 'temp', 'hum', 'lux', 'rssi', 'relay']) &&
+        latest.ts is number && latest.ts >= 0 &&
+        latest.temp is number && latest.temp >= -40 && latest.temp <= 100 &&
+        latest.hum is number && latest.hum >= 0 && latest.hum <= 100 &&
+        latest.lux is number && latest.lux >= 0 && latest.lux <= 200000 &&
+        latest.rssi is number && latest.rssi >= -120 && latest.rssi <= 0 &&
+        latest.relay is string && latest.relay.size() == 8 && latest.relay.matches('^[01]{8}$');
+    }
+
+    function isValidRelayEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['ch', 'gpio', 'name', 'kind', 'mode', 'manual', 'timer', 'sched', 'auto']) &&
+        entry.keys().hasOnly(['ch', 'gpio', 'name', 'kind', 'mode', 'manual', 'timer', 'sched', 'auto']) &&
+        entry.ch is int && entry.ch >= 0 && entry.ch <= 7 &&
+        entry.gpio is int && entry.gpio >= 0 && entry.gpio <= 48 &&
+        entry.name is string && entry.name.size() >= 1 && entry.name.size() <= 240 &&
+        entry.kind in ['pump', 'fan', 'light', 'mist', 'nutrient', 'valve', 'shade', 'aux'] &&
+        entry.mode in ['MANUAL', 'AUTO'] &&
+        entry.manual is bool &&
+        entry.timer is bool &&
+        entry.sched is list && entry.sched.size() <= 16 &&
+        (entry.sched.size() == 0 || entry.sched[0] is map) &&
+        entry.auto is map &&
+        entry.auto.keys().hasAll(['sensor', 'op', 'onVal', 'offVal']) &&
+        entry.auto.keys().hasOnly(['sensor', 'op', 'onVal', 'offVal']) &&
+        entry.auto.sensor in ['temp', 'hum', 'lux'] &&
+        entry.auto.op in ['>', '<'] &&
+        entry.auto.onVal is number && entry.auto.onVal >= -100 && entry.auto.onVal <= 200000 &&
+        entry.auto.offVal is number && entry.auto.offVal >= -100 && entry.auto.offVal <= 200000;
+    }
+
+    function isValidRelays(relays) {
+      return relays is list &&
+        relays.size() == 8 &&
+        isValidRelayEntry(relays[0]) &&
+        isValidRelayEntry(relays[1]) &&
+        isValidRelayEntry(relays[2]) &&
+        isValidRelayEntry(relays[3]) &&
+        isValidRelayEntry(relays[4]) &&
+        isValidRelayEntry(relays[5]) &&
+        isValidRelayEntry(relays[6]) &&
+        isValidRelayEntry(relays[7]);
+    }
+
+    function isValidDevice(data, deviceId) {
+      return data.keys().hasAll([
+          'id', 'name', 'crop', 'token', 'color', 'ownerUid', 'ownerEmail',
+          'ownerName', 'online', 'rssi', 'lastSeen', 'cmdSyncCount',
+          'location', 'relays', 'latest', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'crop', 'token', 'color', 'ownerUid', 'ownerEmail',
+          'ownerName', 'online', 'rssi', 'lastSeen', 'cmdSyncCount',
+          'location', 'relays', 'latest', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == deviceId &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 360 &&
+        data.crop is string && data.crop.size() <= 360 &&
+        isValidToken(data.token) &&
+        data.color is string && data.color.size() >= 4 && data.color.size() <= 20 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.ownerEmail is string && data.ownerEmail.size() <= 200 &&
+        data.ownerName is string && data.ownerName.size() <= 360 &&
+        data.online is bool &&
+        data.rssi is number && data.rssi >= -120 && data.rssi <= 0 &&
+        data.lastSeen is number && data.lastSeen >= 0 &&
+        data.cmdSyncCount is number && data.cmdSyncCount >= 0 &&
+        isValidLocation(data.location) &&
+        isValidRelays(data.relays) &&
+        isValidLatest(data.latest) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeviceSync(data, token) {
+      return data.keys().hasAll([
+          'token', 'deviceId', 'ownerUid', 'name', 'relays',
+          'latest', 'rssi', 'online', 'lastSeen', 'cmdSyncCount', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'token', 'deviceId', 'ownerUid', 'name', 'relays',
+          'latest', 'rssi', 'online', 'lastSeen', 'cmdSyncCount', 'updatedAt'
+        ]) &&
+        data.token == token &&
+        isValidToken(data.token) &&
+        isValidId(data.deviceId) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 360 &&
+        isValidRelays(data.relays) &&
+        isValidLatest(data.latest) &&
+        data.rssi is number && data.rssi >= -120 && data.rssi <= 0 &&
+        data.online is bool &&
+        data.lastSeen is number && data.lastSeen >= 0 &&
+        data.cmdSyncCount is number && data.cmdSyncCount >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReading(data) {
+      return data.keys().hasAll(['ts', 'temp', 'hum', 'lux', 'rssi', 'relay', 'createdAt']) &&
+        data.keys().hasOnly(['ts', 'temp', 'hum', 'lux', 'rssi', 'relay', 'createdAt']) &&
+        data.ts is number && data.ts >= 0 &&
+        data.temp is number && data.temp >= -40 && data.temp <= 100 &&
+        data.hum is number && data.hum >= 0 && data.hum <= 100 &&
+        data.lux is number && data.lux >= 0 && data.lux <= 200000 &&
+        data.rssi is number && data.rssi >= -120 && data.rssi <= 0 &&
+        data.relay is string && data.relay.size() == 8 && data.relay.matches('^[01]{8}$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBackupLog(data, logId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'deviceName', 'action', 'rows', 'by', 'ts', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'deviceName', 'action', 'rows', 'by', 'ts', 'createdAt']) &&
+        data.id == logId &&
+        isValidId(data.id) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 360 &&
+        data.action in ['CSV', 'JSON', 'CLEAR'] &&
+        data.rows is int && data.rows >= 0 && data.rows <= 1000000 &&
+        data.by is string && data.by.size() >= 1 && data.by.size() <= 360 &&
+        data.ts is number && data.ts >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    // ---------- Connectivity Probe ----------
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ---------- Admins Collection ----------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdmin(incoming(), uid) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(uid) && isValidAdmin(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---------- Users Collection (PII isolated to owner or admin) ----------
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (request.auth.uid == uid && incoming().role == 'user' && incoming().maxDevices == 10 && incoming().email == request.auth.token.email)
+        );
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'maxDevices', 'updatedAt'])) ||
+          (request.auth.uid == uid &&
+            incoming().role == existing().role &&
+            incoming().maxDevices == existing().maxDevices &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---------- Devices Collection ----------
+    match /devices/{deviceId} {
+      allow get: if isValidId(deviceId) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(deviceId) &&
+        isValidDevice(incoming(), deviceId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isVerified() &&
+        isValidId(deviceId) &&
+        isValidDevice(incoming(), deviceId) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'crop', 'token', 'color', 'ownerEmail', 'ownerName',
+          'location', 'relays', 'latest', 'online', 'rssi', 'lastSeen',
+          'cmdSyncCount', 'updatedAt'
+        ]);
+      allow delete: if isValidId(deviceId) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      // Master Gate: Readings under /devices/{deviceId}
+      match /readings/{readingId} {
+        allow get: if isValidId(deviceId) && isValidId(readingId) && isVerified() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerUid == request.auth.uid
+        );
+        allow list: if isVerified() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerUid == request.auth.uid
+        );
+        allow create: if isVerified() &&
+          isValidId(deviceId) &&
+          isValidId(readingId) &&
+          isValidReading(incoming()) &&
+          incoming().createdAt == request.time &&
+          (
+            isAdmin() ||
+            get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerUid == request.auth.uid
+          );
+        allow update: if false;
+        allow delete: if isValidId(deviceId) && isValidId(readingId) && isVerified() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerUid == request.auth.uid
+        );
+      }
+    }
+
+    // ---------- ESP32 Hardware Sync Bridge (Capability Token) ----------
+    match /deviceSync/{token} {
+      // Never allow enumerating secret tokens
+      allow list: if false;
+      // Only caller presenting exact high-entropy secret token can read its own sync state
+      allow get: if isValidToken(token);
+      allow create: if isVerified() &&
+        isValidToken(token) &&
+        isValidDeviceSync(incoming(), token) &&
+        incoming().updatedAt == request.time &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isValidToken(token) &&
+        isValidDeviceSync(incoming(), token) &&
+        incoming().token == existing().token &&
+        incoming().deviceId == existing().deviceId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().updatedAt == request.time &&
+        (
+          // Branch 1: Authenticated owner/admin syncing relay config or device metadata
+          (isVerified() &&
+            (existing().ownerUid == request.auth.uid || isAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'relays', 'latest', 'rssi', 'online', 'lastSeen', 'cmdSyncCount', 'updatedAt'
+            ])) ||
+          // Branch 2: ESP32 hardware pushing telemetry ONLY via exact secret token
+          (incoming().online == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'latest', 'rssi', 'online', 'lastSeen', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidToken(token) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      // Immutable sensor readings appended by ESP32 via secret token, read by owner/admin
+      match /readings/{readingId} {
+        allow get: if isValidToken(token) && isValidId(readingId) && isVerified() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/deviceSync/$(token)).data.ownerUid == request.auth.uid
+        );
+        allow list: if isVerified() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/deviceSync/$(token)).data.ownerUid == request.auth.uid
+        );
+        allow create: if isValidToken(token) &&
+          isValidId(readingId) &&
+          isValidReading(incoming()) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/deviceSync/$(token));
+        allow update: if false;
+        allow delete: if isValidToken(token) && isValidId(readingId) && isVerified() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/deviceSync/$(token)).data.ownerUid == request.auth.uid
+        );
+      }
+    }
+
+    // ---------- Backup Logs Collection ----------
+    match /backupLogs/{logId} {
+      allow get: if isValidId(logId) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidBackupLog(incoming(), logId) &&
+        incoming().createdAt == request.time &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if false;
+      allow delete: if isValidId(logId) && isVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+  }
+}
