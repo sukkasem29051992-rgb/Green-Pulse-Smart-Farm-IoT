@@ -48,25 +48,111 @@ export function isValidGasUrl(url: string): boolean {
   }
 }
 
+let proxyMode: 'unknown' | 'available' | 'unavailable' = 'unknown';
+
+async function parseJsonSafe<T>(
+  res: Response
+): Promise<{ parsed: true; data: T & { ok?: boolean; error?: string } } | { parsed: false; text: string }> {
+  const text = await res.text();
+  try {
+    return {
+      parsed: true,
+      data: JSON.parse(text) as T & { ok?: boolean; error?: string },
+    };
+  } catch {
+    return { parsed: false, text };
+  }
+}
+
+async function callGasDirect<T>(
+  gasUrl: string,
+  method: 'GET' | 'POST',
+  payload: Record<string, unknown>
+): Promise<T> {
+  let res: Response;
+  if (method === 'GET') {
+    const url = new URL(gasUrl.trim());
+    for (const [k, v] of Object.entries(payload)) {
+      if (v !== undefined && v !== null) {
+        url.searchParams.set(k, String(v));
+      }
+    }
+    res = await fetch(url.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+    });
+  } else {
+    // Use text/plain so browsers send a CORS simple request (no OPTIONS preflight)
+    res = await fetch(gasUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+    });
+  }
+
+  const body = await parseJsonSafe<T>(res);
+  if (!body.parsed) {
+    throw new Error(
+      'Google Apps Script ไม่ได้ตอบกลับเป็น JSON — กรุณาตรวจสอบว่า Deploy เป็น "ทุกคน (Anyone)" และใช้ URL ที่ลงท้ายด้วย /exec'
+    );
+  }
+  if (!res.ok) {
+    throw new Error(body.data.error || `Google Apps Script HTTP ${res.status}`);
+  }
+  return body.data;
+}
+
 async function callGasProxy<T>(
   gasUrl: string,
   method: 'GET' | 'POST',
   payload: Record<string, unknown>
 ): Promise<T> {
-  const res = await fetch('/api/gas/proxy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      gasUrl: gasUrl.trim(),
-      method,
-      payload,
-    }),
-  });
-  const data = (await res.json()) as T & { ok?: boolean; error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `Proxy HTTP ${res.status}`);
+  const trimmedUrl = gasUrl.trim();
+  if (!isValidGasUrl(trimmedUrl)) {
+    throw new Error('URL ต้องขึ้นต้นด้วย https://script.google.com/macros/s/ เท่านั้น');
   }
-  return data;
+
+  if (proxyMode !== 'unavailable') {
+    try {
+      const res = await fetch('/api/gas/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gasUrl: trimmedUrl,
+          method,
+          payload,
+        }),
+      });
+
+      if (res.status === 404 || res.status === 405) {
+        proxyMode = 'unavailable';
+        return callGasDirect<T>(trimmedUrl, method, payload);
+      }
+
+      const body = await parseJsonSafe<T>(res);
+      if (!body.parsed) {
+        // Static hosts (e.g. Vercel / GitHub Pages) return HTML or plain-text 404 instead of JSON
+        proxyMode = 'unavailable';
+        return callGasDirect<T>(trimmedUrl, method, payload);
+      }
+
+      proxyMode = 'available';
+      if (!res.ok) {
+        throw new Error(body.data.error || `Proxy HTTP ${res.status}`);
+      }
+      return body.data;
+    } catch (err) {
+      // Only fall back when proxy endpoint itself failed to respond with valid JSON
+      if (proxyMode === 'available') {
+        throw err;
+      }
+      proxyMode = 'unavailable';
+      return callGasDirect<T>(trimmedUrl, method, payload);
+    }
+  }
+
+  return callGasDirect<T>(trimmedUrl, method, payload);
 }
 
 export async function gasHealth(config: GasConfig): Promise<{
