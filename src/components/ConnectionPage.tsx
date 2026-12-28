@@ -128,6 +128,7 @@ export function ConnectionPage({
       const saved: GasConfig = {
         ...nextCfg,
         connectedSheetName: health.sheetName || 'Google Sheets',
+        disconnected: false,
       };
       onSaveGasConfig(saved);
       setGasStatusOk(true);
@@ -148,7 +149,13 @@ export function ConnectionPage({
   };
 
   const handleDisconnect = () => {
-    onSaveGasConfig({ url: '', apiKey: '', autoSync: true, connectedSheetName: undefined });
+    onSaveGasConfig({
+      url: '',
+      apiKey: '',
+      autoSync: true,
+      connectedSheetName: undefined,
+      disconnected: true,
+    });
     setUrlInput('');
     setGasStatusOk(null);
     setGasStatusText('ตัดการเชื่อมต่อแล้ว — กลับสู่โหมดจำลองในเครื่อง');

@@ -2,11 +2,16 @@ import type { BackupLog, Device, DeviceLocation, RelayConfig } from '../types';
 
 export const GAS_CONFIG_KEY = 'greenpulse_gas_config_v1';
 
+export const DEFAULT_GAS_URL =
+  ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GAS_URL ?? '').trim() ||
+  'https://script.google.com/macros/s/AKfycbyg3OgXmwpEycF_xa7Uji2A2DhiIWMeU0CLF8dBStQMUBp1EtvW7bFKl__V8f3IBINUQw/exec';
+
 export interface GasConfig {
   url: string;
   apiKey: string;
   autoSync: boolean;
   connectedSheetName?: string;
+  disconnected?: boolean;
 }
 
 export function loadGasConfig(): GasConfig {
@@ -14,17 +19,28 @@ export function loadGasConfig(): GasConfig {
     const raw = localStorage.getItem(GAS_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<GasConfig>;
+      const savedUrl = String(parsed.url ?? '').trim();
+      if (parsed.disconnected) {
+        return {
+          url: '',
+          apiKey: String(parsed.apiKey ?? ''),
+          autoSync: parsed.autoSync !== false,
+          connectedSheetName: undefined,
+          disconnected: true,
+        };
+      }
       return {
-        url: String(parsed.url ?? '').trim(),
+        url: savedUrl || DEFAULT_GAS_URL,
         apiKey: String(parsed.apiKey ?? ''),
         autoSync: parsed.autoSync !== false,
         connectedSheetName: parsed.connectedSheetName,
+        disconnected: false,
       };
     }
   } catch {
     // ignore storage errors
   }
-  return { url: '', apiKey: '', autoSync: true };
+  return { url: DEFAULT_GAS_URL, apiKey: '', autoSync: true, disconnected: false };
 }
 
 export function saveGasConfig(config: GasConfig): void {
