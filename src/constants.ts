@@ -63,5 +63,5 @@ export const ALL_PROVINCES = Array.from(
   new Set(Object.values(PROVINCES_BY_REGION).flat())
 ).sort((a, b) => a.localeCompare(b, 'th'));
 
-export const STORAGE_KEY = 'smartfarm_workspace_v1';
+export const STORAGE_KEY = 'smartfarm_workspace_v2';
 export const SESSION_KEY = 'smartfarm_session_v1';

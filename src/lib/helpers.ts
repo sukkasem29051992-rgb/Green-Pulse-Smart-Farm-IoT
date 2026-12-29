@@ -48,6 +48,7 @@ export function getSignalInfo(rssi: number, online: boolean): { bars: number; la
 }
 
 export function formatThaiDateTime(ts: number): string {
+  if (!ts || Number.isNaN(ts)) return '-';
   return new Date(ts).toLocaleString('th-TH', {
     day: '2-digit',
     month: 'short',
@@ -59,6 +60,7 @@ export function formatThaiDateTime(ts: number): string {
 }
 
 export function formatThaiTime(ts: number): string {
+  if (!ts || Number.isNaN(ts)) return '-';
   return new Date(ts).toLocaleTimeString('th-TH', {
     hour: '2-digit',
     minute: '2-digit',
@@ -67,6 +69,7 @@ export function formatThaiTime(ts: number): string {
 }
 
 export function formatShortTime(ts: number): string {
+  if (!ts || Number.isNaN(ts)) return '-';
   return new Date(ts).toLocaleTimeString('th-TH', {
     hour: '2-digit',
     minute: '2-digit',
@@ -74,6 +77,7 @@ export function formatShortTime(ts: number): string {
 }
 
 export function formatAgo(ts: number): string {
+  if (!ts || Number.isNaN(ts)) return '-';
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 10) return 'เมื่อสักครู่';
   if (diffSec < 60) return `${diffSec} วินาทีที่แล้ว`;

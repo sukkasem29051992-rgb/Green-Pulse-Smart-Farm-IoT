@@ -6,13 +6,14 @@ interface SensorGaugeProps {
   sensorKey: SensorKey;
   title: string;
   unit: string;
-  value: number;
+  value: number | null | undefined;
   rangeNote: string;
 }
 
 export function SensorGauge({ sensorKey, title, unit, value, rangeNote }: SensorGaugeProps) {
-  const status = getSensorStatus(sensorKey, value);
-  const percent = getSensorPercent(sensorKey, value);
+  const hasValue = value !== null && value !== undefined && !Number.isNaN(value);
+  const status = getSensorStatus(sensorKey, hasValue ? value : null);
+  const percent = hasValue ? getSensorPercent(sensorKey, value) : 0;
 
   const radius = 24;
   const circumference = 2 * Math.PI * radius;
@@ -21,8 +22,11 @@ export function SensorGauge({ sensorKey, title, unit, value, rangeNote }: Sensor
   const Icon =
     sensorKey === 'temp' ? Thermometer : sensorKey === 'hum' ? Droplets : Sun;
 
-  const displayVal =
-    sensorKey === 'lux' ? formatLux(value) : value.toFixed(1);
+  const displayVal = !hasValue
+    ? '--'
+    : sensorKey === 'lux'
+    ? formatLux(value)
+    : value.toFixed(1);
 
   return (
     <div className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-2.5">

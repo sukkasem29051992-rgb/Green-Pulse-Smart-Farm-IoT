@@ -123,6 +123,9 @@ export function ControlPage({ device, onUpdateRelay, onToast }: ControlPageProps
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[var(--muted)]">
           แสดง <strong className="font-mono-num text-[var(--text)]">{visibleRelays.length}</strong> จาก {device.relays.length} ช่องรีเลย์
+          {!device.online && (
+            <span className="ml-2 text-[11px] text-[var(--muted)]">· ยังไม่เชื่อมต่อบอร์ด IoT (ค่าเริ่มต้น)</span>
+          )}
         </p>
         <div className="flex items-center gap-1 rounded-lg bg-[var(--track)] p-1 text-xs">
           <button

@@ -278,13 +278,13 @@ export function DevicesPage({
                 {/* Quick metrics */}
                 <div className="mt-2 flex items-center justify-between border-b border-[var(--border)] pb-2 text-[11px] text-[var(--muted)]">
                   <span className={d.online ? 'text-emerald-600 dark:text-emerald-400 font-medium' : ''}>
-                    {d.online ? 'ออนไลน์' : 'ออฟไลน์'}
+                    {d.online ? 'ออนไลน์' : 'ยังไม่เชื่อมต่อ'}
                   </span>
-                  {latest && (
-                    <span className="font-mono-num">
-                      {latest.temp.toFixed(1)}°C · {latest.hum.toFixed(1)}% · {formatLux(latest.lux)} lux
-                    </span>
-                  )}
+                  <span className="font-mono-num">
+                    {d.online && latest
+                      ? `${latest.temp.toFixed(1)}°C · ${latest.hum.toFixed(1)}% · ${formatLux(latest.lux)} lux`
+                      : '--°C · --% · -- lux'}
+                  </span>
                 </div>
 
                 <div className="mt-2 flex items-center gap-1.5">

@@ -93,6 +93,37 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'mypw', label: 'รหัสผ่านของฉัน', icon: ShieldCheck },
 ];
 
+function isLegacySeedRelay(r: Device['relays'][number]): boolean {
+  const sched = Array.isArray(r.sched) ? r.sched : [];
+  if (r.ch === 0 && (r.timer || sched.some((s) => s.id === 's1' || s.id === 's2'))) {
+    return true;
+  }
+  if (
+    r.ch === 1 &&
+    r.mode === 'AUTO' &&
+    r.auto?.sensor === 'temp' &&
+    r.auto?.op === '>' &&
+    Number(r.auto?.onVal) === 32 &&
+    Number(r.auto?.offVal) === 29
+  ) {
+    return true;
+  }
+  if (r.ch === 2 && (r.manual || sched.some((s) => s.id === 's3'))) {
+    return true;
+  }
+  if (
+    r.ch === 3 &&
+    r.mode === 'AUTO' &&
+    r.auto?.sensor === 'temp' &&
+    r.auto?.op === '>' &&
+    Number(r.auto?.onVal) === 34 &&
+    Number(r.auto?.offVal) === 30
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function migrateDevices(rawDevices: Device[]): Device[] {
   const defaults = createDefaultRelays();
   const oldAuxNames: Record<number, string> = {
@@ -123,7 +154,33 @@ function migrateDevices(rawDevices: Device[]): Device[] {
           relay: (h.relay ?? '').padEnd(defaults.length, '0').slice(0, defaults.length),
         }))
       : [];
-    return { ...d, relays: mergedRelays, history: mergedHistory };
+    const BOARD_OFFLINE_AFTER_MS = 120_000;
+    const latestReadingTs =
+      mergedHistory.length > 0 ? Number(mergedHistory[mergedHistory.length - 1].ts) : 0;
+    const isFresh =
+      Boolean(d.online) &&
+      latestReadingTs > 0 &&
+      Date.now() - latestReadingTs <= BOARD_OFFLINE_AFTER_MS;
+    const finalRelays = !isFresh
+      ? mergedRelays.map((r) =>
+          isLegacySeedRelay(r)
+            ? {
+                ...r,
+                mode: 'MANUAL' as const,
+                manual: false,
+                timer: false,
+                sched: [],
+              }
+            : r
+        )
+      : mergedRelays;
+    return {
+      ...d,
+      online: isFresh,
+      rssi: isFresh ? d.rssi : 0,
+      relays: finalRelays,
+      history: mergedHistory,
+    };
   });
 }
 
@@ -265,17 +322,30 @@ export default function App() {
         pushToast(res.error ?? 'ดึงข้อมูลจาก Google Sheets ไม่สำเร็จ', 'err');
         return;
       }
-      setState((prev) => {
-        const nextDevices =
-          Array.isArray(res.devices) && res.devices.length > 0
-            ? migrateDevices(res.devices)
-            : prev.devices;
-        return {
+      if (Array.isArray(res.devices) && res.devices.length > 0) {
+        const cleanedDevices = migrateDevices(res.devices);
+        for (let i = 0; i < res.devices.length; i++) {
+          const rawDev = res.devices[i];
+          const cleanDev = cleanedDevices[i];
+          if (
+            !cleanDev.online &&
+            Array.isArray(rawDev.relays) &&
+            rawDev.relays.some(isLegacySeedRelay)
+          ) {
+            void gasSaveRelays(gasConfig, cleanDev.id, cleanDev.relays).catch(() => {});
+          }
+        }
+        setState((prev) => ({
           ...prev,
-          devices: nextDevices,
+          devices: cleanedDevices,
           backupLogs: Array.isArray(res.logs) && res.logs.length > 0 ? res.logs : prev.backupLogs,
-        };
-      });
+        }));
+      } else if (Array.isArray(res.logs) && res.logs.length > 0) {
+        setState((prev) => ({
+          ...prev,
+          backupLogs: res.logs ?? prev.backupLogs,
+        }));
+      }
       if (res.sheetName && res.sheetName !== gasConfig.connectedSheetName) {
         handleSaveGasConfig({ ...gasConfig, connectedSheetName: res.sheetName });
       }

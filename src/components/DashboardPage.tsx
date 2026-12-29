@@ -212,21 +212,21 @@ export function DashboardPage({
           sensorKey="temp"
           title="อุณหภูมิ"
           unit="°C"
-          value={latest?.temp ?? 0}
+          value={device.online && latest ? latest.temp : null}
           rangeNote="เกณฑ์เหมาะสม 25–32 °C"
         />
         <SensorGauge
           sensorKey="hum"
           title="ความชื้นสัมพัทธ์"
           unit="%RH"
-          value={latest?.hum ?? 0}
+          value={device.online && latest ? latest.hum : null}
           rangeNote="เกณฑ์เหมาะสม 40–70 %RH"
         />
         <SensorGauge
           sensorKey="lux"
           title="ความเข้มแสง"
           unit="lux"
-          value={latest?.lux ?? 0}
+          value={device.online && latest ? latest.lux : null}
           rangeNote="เกณฑ์ปานกลาง 1,000–10,000 lux"
         />
       </div>
